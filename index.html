@@ -1,0 +1,130 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Louest Gestion</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#f4f5f0;color:#153d38;font:16px/1.7 Arial,sans-serif;max-width:1150px;padding:4%}header,section,article,dialog{background:white;border:1px solid #dae2dd;border-radius:20px;padding:22px;margin-bottom:18px}header{background:#103e39;color:white;display:flex;justify-content:space-between;align-items:center}strong{font-size:24px}em{color:#cced71;font-style:normal}button,input,select{font:inherit;padding:9px 13px;border-radius:10px;border:1px solid #ccd9d3;background:white;color:#153d38;max-width:100%}button{cursor:pointer;font-weight:bold}button:hover{border-color:#46967c}.go{background:#ccef74;border:0}.flex,nav{display:flex;gap:8px;flex-wrap:wrap;align-items:center}nav{margin:20px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}article b{display:block;font-size:22px}article:first-child{background:#dcf4e9}small{color:#55736c}h2,h3{margin:0 0 12px}aside{padding:15px 0;border-top:1px solid #dde5e2;overflow-wrap:anywhere}aside b{font-size:18px}dialog{margin:auto;width:min(450px,96%);color:inherit}dialog::backdrop{background:#0b28277a}label{display:block;margin:12px 0}label>*{width:100%;display:block}#gate{max-width:450px;margin:8vh auto}#paper{background:white;padding:24px}table{width:100%;border-collapse:collapse}td,th{text-align:start;padding:12px;border-bottom:1px solid #ddd}#paper{overflow-wrap:anywhere}progress{accent-color:#268362;width:100%}@media(max-width:550px){body{padding:12px}.grid{grid-template-columns:1fr 1fr}article{padding:12px;margin-bottom:0}article b{font-size:17px}section{padding:14px}strong{font-size:19px}}@media print{body{padding:0;background:white}body>*:not(#paper),#paper button{display:none!important}}
+</style>
+<header><div><strong>Louest <em>Gestion</em></strong><br>Louest Solution · Packaging</div><button onclick="location.reload()">قفل</button></header>
+<section id=gate><h2 id=welcome></h2><form id=login><label>كلمة المرور<input id=pw type=password required minlength=8 placeholder="8 أحرف على الأقل"></label><button class=go>دخول</button></form><p>احفظ كلمة المرور واحفظ نسخة احتياطية بعد العمل. لا يمكن استرجاع البيانات المشفّرة بدون كلمة المرور.</p><button onclick="restore()">استرجاع نسخة</button></section>
+<main hidden id=app>
+<div class=flex><h2>حركة الأموال</h2><select id=spanMode><option value=7>الشهر</option><option value=10>اليوم</option><option value=4>السنة</option><option value=0>كل الفترات</option></select><input type=date id=day required></div>
+<p id=period></p><div class=grid id=stats></div>
+<small>الصافي النقدي = المقبوضات − المصاريف. الرصيد المتبقي يشمل كل المشاريع مهما كانت الفترة.</small>
+<nav><button class=go onclick="edit('p')">＋ مشروع</button><button onclick="edit('c')">＋ زبون</button><button onclick="edit('e')">＋ مصروف</button><button onclick="backup()">نسخة احتياطية</button></nav>
+<section><div class=flex><select id=view><option value=p>المشاريع</option><option value=c>الزبائن</option><option value=t>حركات الفترة</option></select><input type=search id=q placeholder="بحث بالاسم أو الهاتف…"></div><p id=rows></p></section>
+<small>حفظ محلي مشفّر في هذا المتصفح. احتفظ بالملف في نفس المسار واستعمل نفس المتصفح. تجنب التصفح الخاص.</small></main>
+<dialog id=modal><form id=form></form></dialog><div hidden id=paper dir=ltr></div>
+<script>
+const $=id=>document.getElementById(id),slot='LouestGestion.1',enc=new TextEncoder(),dec=new TextDecoder()
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
+const h=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const da=n=>(n/100).toLocaleString('fr-FR',{maximumFractionDigits:2})+' DA'
+let db=[],key,salt,raw,busy=false
+const get=id=>db.find(x=>x.id===id),group=t=>db.filter(x=>x.t===t),sum=a=>a.reduce((s,x)=>s+x.amount,0),paid=id=>sum(group('r').filter(x=>x.parent===id))
+const totals=(a,d)=>{let f=t=>sum(a.filter(x=>x.t===t&&x.date.startsWith(d))),r=f('r'),e=f('e');return [r,e,r-e,sum(a.filter(x=>x.t==='p'))-fAll(a)]}
+function fAll(a){return sum(a.filter(x=>x.t==='r'))}
+const random=n=>crypto.getRandomValues(new Uint8Array(n))
+async function derive(pass,s){
+ const base=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey'])
+ return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:s,iterations:600000},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+}
+async function unlock(str,pass){
+ const obj=JSON.parse(str),s=new Uint8Array(obj.s),k=await derive(pass,s)
+ const a=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(obj.i)},k,new Uint8Array(obj.data))))
+ if(!Array.isArray(a))throw Error()
+ return [a,k,s]
+}
+async function save(a){
+ if(busy)return
+ busy=true
+ try{
+ let i=random(12),bytes=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:i},key,enc.encode(JSON.stringify(a))))
+ let str=JSON.stringify({s:[...salt],i:[...i],data:[...bytes]})
+ if(localStorage.getItem(slot)!==raw)throw Error()
+ localStorage.setItem(slot,str);raw=str;db=a;$('modal').close();draw()
+ return true
+ }catch{alert('تعذر الحفظ. راجع مساحة المتصفح أو أغلق النسخ الأخرى وأعد فتح البرنامج.')}finally{busy=false}
+}
+try{raw=localStorage.getItem(slot);$('welcome').textContent=raw?'افتح حساباتك':'أنشئ كلمة مرور لحساباتك'}catch{alert('افتح الملف في متصفح يسمح بالتخزين المحلي')}
+$('login').onsubmit=async e=>{
+ e.preventDefault();let pass=$('pw').value;$('login').querySelector('button').disabled=true
+ try{
+ if(!crypto.subtle)throw Error()
+ if(raw){[db,key,salt]=await unlock(raw,pass)}
+ else{salt=random(16);key=await derive(pass,salt);if(!await save([]))return}
+ $('pw').value='';$('gate').hidden=true;$('app').hidden=false;draw()
+ }catch{alert('راجع كلمة المرور واستعمل متصفحًا يدعم التشفير مثل Chrome على الكمبيوتر.')}finally{$('login').querySelector('button').disabled=false}
+}
+function backup(){
+ let a=document.createElement('a');a.download='Louest-'+today()+'.json';a.href=URL.createObjectURL(new Blob([raw],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+function restore(){
+ let file=document.createElement('input');file.type='file';file.accept='.json'
+ file.onchange=async()=>{try{
+ let str=await file.files[0].text();await unlock(str,$('pw').value)
+ if(raw&&!confirm('استبدال كل البيانات الحالية بالنسخة المختارة؟ تأكد أنك حفظت نسخة من البيانات الحالية.'))return
+ if(localStorage.getItem(slot)!==raw)throw Error()
+ localStorage.setItem(slot,str);location.reload()
+ }catch{alert('أدخل كلمة مرور النسخة في خانة الدخول أولًا وتحقق من الملف.')}}
+ file.click()
+}
+$('day').value=today()
+for(let id of ['day','q','view','spanMode'])$(id).oninput=draw
+function draw(){
+ let d=($('day').value||today()).slice(0,+$('spanMode').value),v=$('view').value
+ $('period').textContent=d||'كل الفترات'
+ $('stats').innerHTML=totals(db,d).map((n,i)=>'<article>'+['المقبوضات','المصاريف','الصافي النقدي','باقي المستحقات'][i]+'<b dir=ltr>'+da(n)+'</b></article>').join('')
+ let html=''
+ for(let x of [...db].reverse()){
+ if(v==='t'?(!['r','e'].includes(x.t)||!x.date.startsWith(d)):v!==x.t)continue
+ let p=get(x.parent),c=get(p?.parent),id=x.id
+ let title=[x.name,p?.name,c?.name].filter(Boolean).join(' · ')
+ if(!(title+' '+(x.phone||p?.phone||c?.phone||'')).toLowerCase().includes($('q').value.trim().toLowerCase()))continue
+ let a=paid(id),left=x.amount-a
+ html+='<aside><b>'+h(title)+'</b> '+h(x.phone||x.date||'')+'<br>'
+ if(v==='p')html+='السعر '+da(x.amount)+' · المدفوع '+da(a)+' · المتبقي '+da(left)+'<progress value="'+a+'" max="'+x.amount+'"></progress>'
+ if(v==='t')html+=(x.t==='r'?'قبض + ':'مصروف − ')+da(x.amount)
+ if(v==='c')html+='عدد المشاريع '+group('p').filter(y=>y.parent===id).length
+ html+='<div class=flex>'
+ const btn=(s,f)=>'<button onclick="'+f+'">'+s+'</button>'
+ if(v==='p')html+=(left?btn('＋ دفعة',"edit('r',null,'"+id+"')"):'✓ مسدد')+btn('Devis',"doc('"+id+"',false)")+btn('Facture',"doc('"+id+"',true)")
+ html+=btn('تعديل',"edit('"+x.t+"','"+id+"')")+btn('حذف',"removeRow('"+id+"')")+'</div></aside>'
+ }
+ $('rows').innerHTML=html||'لا توجد نتائج. ابدأ بإضافة زبون ثم مشروع.'
+}
+function removeRow(id){
+ if(db.some(x=>x.parent===id))return alert('توجد سجلات مرتبطة. راجع المشاريع أو حركات الفترة أولًا.')
+ if(confirm('حذف هذا السجل؟'))save(db.filter(x=>x.id!==id))
+}
+function edit(t,id,parent){
+ let x=get(id)||{},project=t==='p',client=t==='c',receipt=t==='r'
+ if(project&&!group('c').length){alert('أضف الزبون أولًا');return edit('c')}
+ let input=(label,k,type='text',value='',attrs='')=>'<label>'+label+'<input name="'+k+'" type="'+type+'" value="'+h(value)+'" '+attrs+'></label>'
+ let money=(label,k,value,min)=>input(label,k,'number',value,'required step="0.01" min="'+min+'" max="999999999"')
+ $('form').innerHTML='<h2>'+({p:'مشروع تغليف',c:'زبون',r:'تسجيل دفعة',e:'مصروف'})[t]+'</h2>'+
+ (project?'<label>الزبون<select name=parent>'+group('c').map(y=>'<option value="'+y.id+'" '+(y.id===x.parent?'selected':'')+'>'+h(y.name+' '+y.phone)+'</option>').join('')+'</select></label>':'')+
+ input(client?'الاسم أو الشركة':project?'المشروع والتفاصيل':receipt?'نوع الدفعة':'وصف المصروف','name','text',x.name||(receipt?'دفعة':''),'required maxlength=200 pattern=".*\\S.*"')+
+ (client?input('الهاتف','phone','tel',x.phone||''):input('التاريخ','date','date',x.date||today(),'required')+money(project?'سعر المشروع بالدينار':'المبلغ بالدينار','amount',id?x.amount/100:'',0.01))+
+ (project&&!id?money('تسبيق يوم المشروع','advance',0,0):'')+
+ '<div class=flex><button class=go>حفظ</button><button type=button onclick="document.getElementById(\'modal\').close()">إلغاء</button></div>'
+ $('form').onsubmit=e=>{
+ e.preventDefault()
+ let o=Object.fromEntries(new FormData(e.target)),advance=Math.round(100*(o.advance||0));delete o.advance
+ if(!o.name.trim())return
+ o.id=id||crypto.randomUUID();o.t=t
+ if(!client)o.amount=Math.round(+o.amount*100)
+ if(receipt)o.parent=parent||x.parent
+ if((project&&o.amount<paid(o.id)+advance)||(receipt&&o.amount+paid(o.parent)-(x.amount||0)>get(o.parent).amount))return alert('الدفعات تتجاوز سعر المشروع.')
+ let next=id?db.map(y=>y.id===id?o:y):[...db,o]
+ if(advance)next.push({id:crypto.randomUUID(),t:'r',parent:o.id,name:'تسبيق',date:o.date,amount:advance})
+ $('view').value=client?'c':t==='e'?'t':'p';$('q').value='';if(o.date)$('day').value=o.date
+ save(next)
+ }
+ $('modal').showModal()
+}
+function doc(id,invoice){
+ let x=get(id),c=get(x.parent),a=paid(id)
+ $('paper').innerHTML='<button onclick="location.reload()">عودة وقفل</button> <button class=go onclick="print()">طباعة / PDF</button><h1>Louest Solution</h1>Design packaging<hr><h2>'+(invoice?'Facture F-':'Devis D-')+id.slice(0,8).toUpperCase()+'</h2>'+today()+'<p>Client · '+h(c.name)+' '+h(c.phone)+'</p><table><tr><th>Prestation</th><th>Montant</th></tr><tr><td>'+h(x.name)+'</td><td>'+da(x.amount)+'</td></tr></table><h3>Total · '+da(x.amount)+'</h3>'+(invoice?'Versé · '+da(a)+'<br>Reste à payer · '+da(x.amount-a):'')
+ $('paper').firstChild.onclick=()=>{$('paper').hidden=true;$('app').hidden=false}
+ $('app').hidden=true;$('paper').hidden=false
+ $('paper').firstChild.textContent='عودة'
+}
+</script></html>
